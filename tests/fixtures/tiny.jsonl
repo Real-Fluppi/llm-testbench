@@ -1,0 +1,3 @@
+{"question": "What is two plus two?", "choices": ["four", "five"], "label": 0}
+{"question": "Capital of France?", "choices": ["berlin", "paris"], "label": 1}
+{"question": "Is the fox quick?", "choices": ["yes", "no"], "label": 0}

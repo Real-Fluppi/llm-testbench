@@ -1,0 +1,25 @@
+[project]
+name = "testbench"
+version = "0.1.0"
+description = "Benchmark and test Hugging Face LLMs on any machine: CPU, NVIDIA, Apple Silicon"
+requires-python = ">=3.11"
+dependencies = []   # core (CLI, evals with the mock model, leaderboard) is stdlib-only
+
+[project.optional-dependencies]
+# Hugging Face loading stack. torch: install the wheel for your hardware first (see README).
+hf = ["torch>=2.5", "transformers>=4.56", "datasets>=3.0", "huggingface-hub>=0.30"]
+peft = ["peft>=0.13"]
+multigpu = ["accelerate>=1.0"]
+
+[project.scripts]
+testbench = "testbench.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+testbench = ["data/*.toml"]

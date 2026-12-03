@@ -1,0 +1,9 @@
+# For code benchmarks (--allow-code): deny all egress from pods labelled testbench-sandbox=true.
+# Pre-fill the cache with a `fetch` job first, then run the bench with HF_HUB_OFFLINE=1.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: testbench-sandbox-deny-egress}
+spec:
+  podSelector: {matchLabels: {testbench-sandbox: "true"}}
+  policyTypes: [Egress]
+  egress: []

@@ -1,0 +1,4 @@
+name = "tiny_custom"
+type = "multiple_choice"
+data = "tiny.jsonl"
+prompt = "Question: {question}\nAnswer:"

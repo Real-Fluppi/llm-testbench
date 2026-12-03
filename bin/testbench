@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# One entry point for every machine.
+#   native  : uses ./.venv if present (Apple Silicon GPU via MPS, or any machine with Python 3.11+)
+#   container: docker or podman; picks the CUDA image when an NVIDIA GPU is visible, else CPU.
+# Override: TESTBENCH_MODE=native|container, TESTBENCH_IMAGE=<tag>, TESTBENCH_RUNTIME=docker|podman
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+MODE="${TESTBENCH_MODE:-}"
+if [[ -z "$MODE" ]]; then
+  if [[ -x "$ROOT/.venv/bin/testbench" ]]; then MODE=native; else MODE=container; fi
+fi
+
+if [[ "$MODE" == native ]]; then
+  exec "$ROOT/.venv/bin/testbench" "$@"
+fi
+
+RT="${TESTBENCH_RUNTIME:-$(command -v docker >/dev/null && echo docker || echo podman)}"
+command -v "$RT" >/dev/null || { echo "need docker or podman (or run scripts/install.sh for a native setup)" >&2; exit 2; }
+
+GPU_ARGS=()
+if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
+  FLAVOR=cuda
+  if [[ "$RT" == podman ]]; then GPU_ARGS=(--device nvidia.com/gpu=all); else GPU_ARGS=(--gpus all); fi
+else
+  FLAVOR=cpu
+fi
+IMAGE="${TESTBENCH_IMAGE:-testbench:$FLAVOR}"
+
+if ! "$RT" image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "building $IMAGE (first run only)..." >&2
+  BUILD_ARGS=()
+  [[ "$FLAVOR" == cuda ]] && BUILD_ARGS=(--build-arg TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu128}")
+  "$RT" build -t "$IMAGE" "${BUILD_ARGS[@]}" "$ROOT"
+fi
+
+HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}"
+mkdir -p "$HF_CACHE" "$PWD/reports"
+RUN_ARGS=(--rm -i --user "$(id -u):$(id -g)" -v "$HF_CACHE:/cache/huggingface" -v "$PWD/reports:/app/reports"
+          -e HF_TOKEN -e TESTBENCH_PRESET)
+[[ -t 0 && -t 1 ]] && RUN_ARGS+=(-t)
+if [[ -n "${TESTBENCH_DATA:-}" ]]; then RUN_ARGS+=(-v "$TESTBENCH_DATA:/data:ro" -e TESTBENCH_DATA=/data); fi
+# local model directories / task files given as arguments are mounted read-only at the same path
+for a in "$@"; do
+  if [[ -e "$a" && "$a" == /* ]]; then RUN_ARGS+=(-v "$a:$a:ro"); fi
+done
+# code benchmarks: no network, read-only root, no capabilities. Run `testbench fetch` first.
+if printf '%s\n' "$@" | grep -qx -- '--allow-code'; then
+  RUN_ARGS+=(--network none --read-only --tmpfs /tmp:exec --cap-drop ALL --security-opt no-new-privileges
+             --pids-limit 512 -e HF_HUB_OFFLINE=1 -e HF_DATASETS_OFFLINE=1)
+fi
+exec "$RT" run "${RUN_ARGS[@]}" "${GPU_ARGS[@]}" "$IMAGE" "$@"

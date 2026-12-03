@@ -1,0 +1,21 @@
+# Benchmark presets. fewshot omitted = the task's default.
+
+[quick]
+description = "ARC-Easy + HellaSwag on 100 examples each: sanity check, minutes on CPU"
+limit = 100
+tasks = [{ task = "arc_easy", fewshot = 0 }, { task = "hellaswag", fewshot = 0 }]
+
+[standard]
+description = "Open LLM Leaderboard v1 set and shots: ARC-C 25, HellaSwag 10, MMLU 5, Winogrande 5, GSM8K 5, TruthfulQA 0"
+tasks = [
+  { task = "arc_challenge", fewshot = 25 },
+  { task = "hellaswag", fewshot = 10 },
+  { task = "mmlu", fewshot = 5 },
+  { task = "winogrande", fewshot = 5 },
+  { task = "gsm8k", fewshot = 5 },
+  { task = "truthfulqa_mc2", fewshot = 0 },
+]
+
+[code]
+description = "HumanEval (0-shot) + MBPP (3-shot), pass@1 greedy. Executes generated code: needs --allow-code"
+tasks = [{ task = "humaneval" }, { task = "mbpp" }]

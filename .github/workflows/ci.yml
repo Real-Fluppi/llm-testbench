@@ -1,0 +1,18 @@
+# Shell steps only (no marketplace actions).
+name: ci
+on: [push, pull_request]
+permissions: {contents: read}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        run: |
+          git init -q . && git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
+          git fetch -q --depth 1 origin "${{ github.sha }}" && git checkout -q FETCH_HEAD
+      - name: core tests (stdlib only)
+        run: cd tests && PYTHONPATH=../src python3 -m unittest test_core -v
+      - name: build CPU image
+        run: docker build -t testbench:cpu .
+      - name: all tests in container, network disabled
+        run: docker run --rm --network none -w /app/tests --entrypoint python testbench:cpu -m unittest test_core test_e2e -v

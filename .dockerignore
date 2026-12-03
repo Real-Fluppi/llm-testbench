@@ -1,0 +1,6 @@
+.git
+reports
+mirror
+.venv
+**/__pycache__
+*.egg-info

@@ -1,0 +1,7 @@
+# Wiring test: passes with model "mock" (echo), needs no download.
+name = "mock-selftest"
+
+[[case]]
+id = "echo"
+prompt = "hello"
+assert = [{ type = "equals", value = "MOCK: hello" }]

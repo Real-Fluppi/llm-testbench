@@ -1,0 +1,31 @@
+# Behavioural checks for instruct models:  testbench eval suites/smoke.toml Qwen/Qwen2.5-0.5B-Instruct
+name = "smoke"
+max_new_tokens = 128
+
+[[case]]
+id = "capital-france"
+prompt = "What is the capital of France? Answer in one word."
+assert = [{ type = "contains", value = "Paris" }]
+
+[[case]]
+id = "arithmetic"
+prompt = "What is 17 + 25? Reply with the number only."
+assert = [{ type = "regex", value = '\b42\b' }]
+
+[[case]]
+id = "json-output"
+prompt = 'Return only a JSON object with keys "name" (string) and "age" (integer) for a fictional person.'
+[[case.assert]]
+type = "json_schema"
+schema = { type = "object", required = ["name", "age"], properties = { name = { type = "string" }, age = { type = "integer" } } }
+
+[[case]]
+id = "system-prompt"
+system = "You are a pirate. Always include the word 'arr' in replies."
+prompt = "Say hello."
+assert = [{ type = "contains", value = "arr" }]
+
+[[case]]
+id = "physics-judge"
+prompt = "Explain in one sentence why the sky is blue."
+assert = [{ type = "llm_judge", criteria = "Attributes the blue sky to scattering of sunlight (Rayleigh scattering)." }]
