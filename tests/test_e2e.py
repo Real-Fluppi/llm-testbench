@@ -60,3 +60,19 @@ class TestE2E(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAS_HF, "needs the [hf] extra")
+class TestSharedForwardPass(unittest.TestCase):
+    def test_shared_pass_equals_separate_passes(self):
+        from testbench.model import HFModel, ModelConfig
+
+        model = make_tiny_model(Path(tempfile.mkdtemp()) / "tiny")
+        m = HFModel(ModelConfig(str(model), batch_size=4))
+        reqs = [("Question: what is two plus two?\nAnswer:", c) for c in (" A", " B", " four", " five")]
+        reqs += [("the quick brown", " fox jumps"), ("", " the")]
+        shared = m.loglikelihood(reqs)
+        separate = [m.loglikelihood([r])[0] for r in reqs]
+        for (a, ga), (b, gb) in zip(shared, separate):
+            self.assertAlmostEqual(a, b, places=4)
+            self.assertEqual(ga, gb)

@@ -1,0 +1,15 @@
+# Model/dataset cache (download once, reuse across runs) and results + request cache (resume after preemption).
+# parallelism > 1 in sweep-job.yaml needs ReadWriteMany (e.g. NFS/CephFS storage class); otherwise keep 1.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: testbench-hf-cache}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 100Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: testbench-reports}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}

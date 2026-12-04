@@ -1,0 +1,68 @@
+# Runs a sweep plan, split over SHARDS pods (one Kubernetes indexed Job).
+#   docker build --target runtime -t <registry>/testbench:cuda --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu128 . && docker push ...
+#   kubectl create configmap testbench-plan --from-file=plan.toml=plans/example.toml
+#   kubectl apply -f k8s/storage.yaml -f k8s/sweep-job.yaml
+#   kubectl logs -f -l job-name=testbench-sweep --prefix
+# Cost: runs on spot/preemptible nodes safely: evictions don't count as failures and the rerun resumes
+# from the request cache. The Job deletes itself 1 h after finishing; activeDeadlineSeconds caps runaway cost.
+# CPU-only cluster: use the :cpu image and remove the nvidia.com/gpu limit.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: testbench-sweep}
+spec:
+  completionMode: Indexed
+  completions: 2                 # = SHARDS below
+  parallelism: 1                 # >1 needs ReadWriteMany volumes (see storage.yaml)
+  backoffLimit: 4
+  activeDeadlineSeconds: 172800  # 48 h hard stop
+  ttlSecondsAfterFinished: 3600
+  podFailurePolicy:
+    rules:
+      - action: Ignore           # node preemption / eviction: retry without counting
+        onPodConditions: [{type: DisruptionTarget}]
+  template:
+    metadata:
+      labels: {app: testbench}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      # Spot/preemptible nodes: add your provider's taint toleration and node label, e.g.
+      # tolerations: [{key: "<spot-taint>", operator: Exists, effect: NoSchedule}]
+      containers:
+        - name: sweep
+          image: REGISTRY/testbench:cuda
+          args: ["sweep", "/plan/plan.toml", "--shard", "$(SHARD_INDEX)/$(SHARDS)"]
+          env:
+            - name: SHARDS
+              value: "2"
+            - name: SHARD_INDEX
+              valueFrom: {fieldRef: {fieldPath: "metadata.annotations['batch.kubernetes.io/job-completion-index']"}}
+            - name: HF_TOKEN                 # only for gated models
+              valueFrom: {secretKeyRef: {name: hf-token, key: token, optional: true}}
+          resources:
+            requests: {cpu: "4", memory: 24Gi}
+            limits: {memory: 24Gi, nvidia.com/gpu: 1}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: plan, mountPath: /plan, readOnly: true}
+            - {name: hf-cache, mountPath: /cache/huggingface}
+            - {name: reports, mountPath: /app/reports}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: plan
+          configMap: {name: testbench-plan}
+        - name: hf-cache
+          persistentVolumeClaim: {claimName: testbench-hf-cache}
+        - name: reports
+          persistentVolumeClaim: {claimName: testbench-reports}
+        - name: tmp
+          emptyDir: {sizeLimit: 2Gi}

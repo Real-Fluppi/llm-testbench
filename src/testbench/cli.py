@@ -11,7 +11,7 @@ def _model_cfg(a):
 
     return ModelConfig(model=a.model, revision=a.revision, dtype=a.dtype, device=a.device,
                        batch_size=a.batch_size, max_length=a.max_length, peft=a.peft,
-                       trust_remote_code=a.trust_remote_code, chat=a.chat)
+                       trust_remote_code=a.trust_remote_code, allow_pickle=a.allow_pickle, chat=a.chat)
 
 
 def _spec(a):
@@ -19,7 +19,8 @@ def _spec(a):
 
     return BenchSpec(model=_model_cfg(a), preset=a.preset,
                      tasks=[t for t in (a.tasks or "").split(",") if t], fewshot=a.fewshot,
-                     limit=a.limit, allow_code=a.allow_code, log_samples=a.log_samples, out=a.out)
+                     limit=a.limit, allow_code=a.allow_code, log_samples=a.log_samples, out=a.out,
+                     cache=not a.no_cache, force=a.force)
 
 
 def cmd_bench(a):
@@ -28,6 +29,27 @@ def cmd_bench(a):
     bench.run(_spec(a))
     print("\n" + leaderboard.write(a.out))
     return 0
+
+
+def cmd_sweep(a):
+    from . import bench, leaderboard
+
+    runs = bench.shard(bench.load_plan(a.plan), a.shard)
+    print(f"sweep: {len(runs)} model run(s){f' (shard {a.shard})' if a.shard else ''}")
+    failed = []
+    for i, r in enumerate(runs, 1):
+        spec = bench.spec_from(r, a.out)
+        print(f"\n[{i}/{len(runs)}] {r['id']}")
+        try:
+            bench.fetch(spec) if a.fetch else bench.run(spec)
+        except Exception as e:  # one broken model must not sink a long sweep
+            print(f"  FAILED: {e.__class__.__name__}: {e}")
+            failed.append(r["id"])
+    if not a.fetch:
+        print("\n" + leaderboard.write(a.out))
+    if failed:
+        print(f"\nfailed: {', '.join(failed)}")
+    return 1 if failed else 0
 
 
 def cmd_fetch(a):
@@ -94,6 +116,8 @@ def _model_args(p):
     p.add_argument("--max-length", type=int, help="context length cap")
     p.add_argument("--peft", help="LoRA/PEFT adapter id or path (needs the peft package)")
     p.add_argument("--trust-remote-code", action="store_true", help="run model code from the Hub (review it first)")
+    p.add_argument("--allow-pickle", action="store_true",
+                   help="allow legacy .bin (pickle) weights, which can execute code when loaded")
     p.add_argument("--chat", action="store_true", help="wrap prompts in the model's chat template")
 
 
@@ -106,6 +130,8 @@ def _bench_args(p):
     p.add_argument("--allow-code", action="store_true", help="allow tasks that execute generated code")
     p.add_argument("--log-samples", action="store_true", help="write per-example predictions (jsonl)")
     p.add_argument("--out", default=os.getenv("TESTBENCH_OUT", "reports/bench"))
+    p.add_argument("--no-cache", action="store_true", help="disable request checkpointing")
+    p.add_argument("--force", action="store_true", help="re-run tasks that already have a result")
 
 
 def main(argv=None) -> int:
@@ -120,6 +146,13 @@ def main(argv=None) -> int:
     _bench_args(f)
     f.add_argument("--mirror", help="also export task data as portable JSONL into this directory")
     f.set_defaults(fn=cmd_fetch)
+
+    w = sp.add_parser("sweep", help="run a plan of many models x presets (see plans/example.toml)")
+    w.add_argument("plan")
+    w.add_argument("--shard", default=os.getenv("TESTBENCH_SHARD"), help="i/n: run every n-th model from i")
+    w.add_argument("--fetch", action="store_true", help="only download models and data")
+    w.add_argument("--out", default=os.getenv("TESTBENCH_OUT", "reports/bench"))
+    w.set_defaults(fn=cmd_sweep)
 
     r = sp.add_parser("report", help="rebuild the leaderboard from results")
     r.add_argument("dir", nargs="?", default="reports/bench")

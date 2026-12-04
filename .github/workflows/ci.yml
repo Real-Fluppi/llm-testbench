@@ -1,18 +1,41 @@
 # Shell steps only (no marketplace actions).
 name: ci
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "k8s/**", "plans/**"]
+  pull_request:
+    paths-ignore: ["**.md", "k8s/**", "plans/**"]
+  schedule:
+    - cron: "17 4 * * 1"      # weekly: new CVEs appear without code changes
+  workflow_dispatch:
 permissions: {contents: read}
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  REPO: ${{ github.repository }}
+  SHA: ${{ github.sha }}
+  GH_TOKEN: ${{ github.token }}
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: checkout
         run: |
-          git init -q . && git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}"
-          git fetch -q --depth 1 origin "${{ github.sha }}" && git checkout -q FETCH_HEAD
-      - name: core tests (stdlib only)
-        run: cd tests && PYTHONPATH=../src python3 -m unittest test_core -v
-      - name: build CPU image
-        run: docker build -t testbench:cpu .
+          git init -q .
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git checkout -q FETCH_HEAD
+      - name: core tests (stdlib only, no torch)
+        run: cd tests && PYTHONPATH=../src python3 -W error::ResourceWarning -m unittest test_core
+      - name: build runtime + test images (CPU torch)
+        run: docker build --target test -t testbench:test . && docker build --target runtime -t testbench:cpu .
       - name: all tests in container, network disabled
-        run: docker run --rm --network none -w /app/tests --entrypoint python testbench:cpu -m unittest test_core test_e2e -v
+        run: docker run --rm --network none testbench:test
+      - name: launcher smoke test
+        run: TESTBENCH_IMAGE=testbench:cpu bin/testbench doctor
+      - name: vulnerability audit of the runtime image (PyPI + Debian security tracker)
+        run: |
+          docker run --rm -v "$PWD/scripts/audit.py:/audit.py:ro" --entrypoint python testbench:cpu /audit.py

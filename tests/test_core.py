@@ -169,3 +169,91 @@ class TestEvals(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCostAndOrchestration(Base):
+    def test_cache_resumes_and_skips(self):
+        from testbench.cache import CachedModel
+
+        class FP(FakeModel):
+            fingerprint = {"model": "fp", "commit": "abc"}
+            n_ll = 0
+
+            def loglikelihood(self, reqs):
+                FP.n_ll += len(reqs)
+                return super().loglikelihood(reqs)
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "c.sqlite"
+            reqs = [("ctx", " a"), ("ctx", " b")]
+            c = CachedModel(FP(), db)
+            first = c.loglikelihood(reqs)
+            c.close()
+            c = CachedModel(FP(), db)                      # new process after an interruption
+            self.assertEqual(c.loglikelihood(reqs + [("ctx", " c")]), first + [(-2.0, False)])
+            self.assertEqual((FP.n_ll, c.hits, c.misses), (3, 2, 1))
+            c.close()
+            class FP2(FP):
+                fingerprint = {"model": "fp", "commit": "NEW"}  # changed model -> no stale reuse
+            c = CachedModel(FP2(), db)
+            c.loglikelihood(reqs)
+            self.assertEqual(c.misses, 2)
+            c.close()
+
+    def test_finished_tasks_skip_model_load(self):
+        with tempfile.TemporaryDirectory() as out:
+            spec = BenchSpec(ModelConfig("org/fake"), tasks=["arc_easy"], out=out)
+            self.assertEqual(len(run(spec, model=FakeModel())), 1)
+            self.assertEqual(run(spec), [])               # model=None: would fail if it tried to load
+            spec.force = True
+            self.assertEqual(len(run(spec, model=FakeModel())), 1)
+
+    def test_plan_and_shard(self):
+        from testbench.bench import load_plan, shard, spec_from
+
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "plan.toml"
+            p.write_text('[defaults]\npreset = "standard"\n[[model]]\nid = "a"\nchat = true\n'
+                         '[[model]]\nid = "b"\npreset = "quick"\n[[model]]\nid = "c"\ntasks = "mmlu,gsm8k"\n')
+            runs = load_plan(str(p))
+            self.assertEqual([r["id"] for r in shard(runs, "0/2")], ["a", "c"])
+            self.assertEqual([r["id"] for r in shard(runs, "1/2")], ["b"])
+            s = spec_from(runs[0], "o")
+            self.assertTrue(s.model.chat)
+            self.assertEqual(s.preset, "standard")
+            self.assertEqual(spec_from(runs[2], "o").tasks, ["mmlu", "gsm8k"])
+            with self.assertRaises(SystemExit):
+                shard(runs, "2/2")
+
+    def test_adaptive_batch_halves_on_oom(self):
+        from testbench.model import HFModel
+
+        m = object.__new__(HFModel)
+        m.batch_size, m.adaptive, m.device = 8, True, "mps"
+        sizes = []
+
+        def step(start, size):
+            sizes.append(size)
+            if size > 2:
+                raise RuntimeError("MPS backend out of memory")
+
+        m._chunks(5, step)
+        self.assertEqual(sizes, [5, 4, 2, 2, 1])  # 5 and 4 fail, then 2+2+1
+        m.adaptive, m.batch_size = False, 8
+        with self.assertRaises(RuntimeError):
+            m._chunks(5, step)
+
+    def test_custom_prompt_has_no_attribute_access(self):
+        from testbench.tasks.custom import fill
+
+        self.assertEqual(fill("Q: {question}", {"question": "x"}), "Q: x")
+        self.assertEqual(fill("{question.__class__}", {"question": "x"}), "{question.__class__}")
+
+    def test_sandbox_kills_forked_children(self):
+        marker = Path(tempfile.gettempdir()) / f"tb-orphan-{os.getpid()}"
+        prog = (f"import os, time\nif os.fork() == 0:\n    time.sleep(3)\n    open({str(marker)!r}, 'w').write('x')\n"
+                "    os._exit(0)\ntime.sleep(30)\n")
+        self.assertEqual(sandbox.run(prog, timeout=1), (False, "timeout"))
+        import time
+        time.sleep(4)
+        self.assertFalse(marker.exists())

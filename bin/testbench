@@ -30,22 +30,33 @@ if ! "$RT" image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "building $IMAGE (first run only)..." >&2
   BUILD_ARGS=()
   [[ "$FLAVOR" == cuda ]] && BUILD_ARGS=(--build-arg TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu128}")
-  "$RT" build -t "$IMAGE" "${BUILD_ARGS[@]}" "$ROOT"
+  "$RT" build --target runtime -t "$IMAGE" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} "$ROOT"
 fi
 
 HF_CACHE="${HF_HOME:-$HOME/.cache/huggingface}"
 mkdir -p "$HF_CACHE" "$PWD/reports"
-RUN_ARGS=(--rm -i --user "$(id -u):$(id -g)" -v "$HF_CACHE:/cache/huggingface" -v "$PWD/reports:/app/reports"
-          -e HF_TOKEN -e TESTBENCH_PRESET)
+RUN_ARGS=(--rm -i --init --user "$(id -u):$(id -g)" -v "$HF_CACHE:/cache/huggingface" -v "$PWD/reports:/app/reports"
+          -e TESTBENCH_PRESET -e TESTBENCH_SHARD --security-opt no-new-privileges --cap-drop ALL)
 [[ -t 0 && -t 1 ]] && RUN_ARGS+=(-t)
 if [[ -n "${TESTBENCH_DATA:-}" ]]; then RUN_ARGS+=(-v "$TESTBENCH_DATA:/data:ro" -e TESTBENCH_DATA=/data); fi
-# local model directories / task files given as arguments are mounted read-only at the same path
+# local files given as arguments (model dirs, task files, sweep plans) are mounted read-only at the same path
+is_path() { [[ -e "$1" && ( "$1" == */* || "$1" == *.toml || "$1" == *.jsonl ) ]]; }
+ARGS=()
 for a in "$@"; do
-  if [[ -e "$a" && "$a" == /* ]]; then RUN_ARGS+=(-v "$a:$a:ro"); fi
+  if is_path "$a"; then
+    abs="$(cd "$(dirname "$a")" && pwd)/$(basename "$a")"
+    RUN_ARGS+=(-v "$abs:$abs:ro")
+    ARGS+=("$abs")
+  else
+    ARGS+=("$a")
+  fi
 done
-# code benchmarks: no network, read-only root, no capabilities. Run `testbench fetch` first.
 if printf '%s\n' "$@" | grep -qx -- '--allow-code'; then
-  RUN_ARGS+=(--network none --read-only --tmpfs /tmp:exec --cap-drop ALL --security-opt no-new-privileges
-             --pids-limit 512 -e HF_HUB_OFFLINE=1 -e HF_DATASETS_OFFLINE=1)
+  # code benchmarks: no network, read-only root, process limit, and no HF token in reach of untrusted code.
+  # Pre-fill the cache first: bin/testbench fetch <model> --preset code
+  RUN_ARGS+=(--network none --read-only --tmpfs /tmp:exec --pids-limit 512
+             -e HF_HUB_OFFLINE=1 -e HF_DATASETS_OFFLINE=1)
+else
+  RUN_ARGS+=(-e HF_TOKEN)
 fi
-exec "$RT" run "${RUN_ARGS[@]}" "${GPU_ARGS[@]}" "$IMAGE" "$@"
+exec "$RT" run ${RUN_ARGS[@]+"${RUN_ARGS[@]}"} ${GPU_ARGS[@]+"${GPU_ARGS[@]}"} "$IMAGE" ${ARGS[@]+"${ARGS[@]}"}

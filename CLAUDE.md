@@ -7,3 +7,6 @@
 - Benchmark prompt formats/metrics follow the Open LLM Leaderboard (EleutherAI harness) conventions; changing one
   changes comparability, so note it in the README.
 - Never run generated code outside `testbench.sandbox`.
+- Dependencies are pinned in constraints.txt (`make lock`); every change must pass `make audit` (no fixable CVEs).
+- Keep cost levers intact: request cache, result skipping, shared forward passes, adaptive batching.
+- `bin/testbench` must stay bash-3.2 compatible (macOS): no empty-array expansion under `set -u`.

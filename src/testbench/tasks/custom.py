@@ -12,10 +12,19 @@ fewshot = 0
 """
 from __future__ import annotations
 
+import re
 import tomllib
 from pathlib import Path
 
 from .base import GenerationTask, MultipleChoiceTask, load
+
+
+_FIELD = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def fill(template: str, doc: dict) -> str:
+    """{field} substitution only: no attribute/index access as str.format would allow."""
+    return _FIELD.sub(lambda m: str(doc[m.group(1)]), template)
 
 
 def from_file(path: str):
@@ -39,7 +48,7 @@ def from_file(path: str):
             return self.eval_docs()
 
         def text(self, d):
-            return cfg["prompt"].format_map(d)
+            return fill(cfg["prompt"], d)
 
         def choices(self, d):
             return list(d[cfg.get("choices", "choices")])

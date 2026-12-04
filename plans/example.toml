@@ -1,0 +1,19 @@
+# testbench sweep plans/example.toml            (all models, one machine)
+# testbench sweep plans/example.toml --shard 0/2  (half of them; run 1/2 elsewhere)
+# Keys: everything `testbench bench` accepts (preset, tasks, fewshot, limit, revision, dtype, chat, peft, ...).
+# Finished results are skipped, interrupted runs resume from the request cache.
+
+[defaults]
+preset = "standard"
+
+[[model]]
+id = "Qwen/Qwen2.5-0.5B-Instruct"
+chat = true
+
+[[model]]
+id = "HuggingFaceTB/SmolLM2-360M-Instruct"
+chat = true
+
+[[model]]
+id = "Qwen/Qwen2.5-0.5B"
+preset = "quick"

@@ -12,7 +12,7 @@ the only container base is the official `python:3.12-slim` image.
 | Any Linux/macOS with Docker or Podman | nothing | `bin/testbench bench Qwen/Qwen2.5-0.5B-Instruct` |
 | Linux + NVIDIA GPU | NVIDIA container toolkit | same command; GPU image picked automatically |
 | Mac (Apple Silicon GPU) | `scripts/install.sh` (containers on macOS can't use the GPU) | same command; uses `.venv` |
-| Kubernetes | build + push image | `k8s/bench-job.yaml` |
+| Kubernetes | build + push image | `k8s/sweep-job.yaml` (indexed Job, spot-safe) |
 
 `bin/testbench` builds the image on first use, mounts your HF cache (`~/.cache/huggingface`) and `./reports`,
 and passes `HF_TOKEN` through (only needed for gated models such as Llama).
@@ -23,8 +23,39 @@ bin/testbench presets                                  # presets and tasks
 bin/testbench bench mistralai/Mistral-7B-Instruct-v0.3 --preset standard
 bin/testbench bench Qwen/Qwen2.5-1.5B --tasks mmlu,gsm8k --revision <commit>   # pin for reproducibility
 bin/testbench bench org/base-model --peft org/lora-adapter
+bin/testbench sweep plans/example.toml                 # many models x presets in one go
 bin/testbench report                                   # leaderboard of everything in reports/bench
 ```
+
+## Cost efficiency
+
+Compute time is the cost driver, so the defaults minimise it:
+
+| Lever | Effect |
+|---|---|
+| Shared forward passes | answers that need the same prompt pass are scored together: MMLU (4 single-token answers) needs 4x fewer passes, measured 800 requests -> 200 passes |
+| Request cache (SQLite) | every scored request is checkpointed: interrupted runs resume, re-runs are free. Makes **spot/preemptible GPUs** (typically 60-90% cheaper) safe to use |
+| Result skipping | finished model x task results are skipped before any download or model load (`--force` to redo) |
+| Adaptive batching | GPU/MPS start at batch 32 and halve on out-of-memory instead of crashing |
+| CPU quota aware | torch threads follow the container's CPU limit (no oversubscription under Docker/Kubernetes) |
+| Lean images | CPU-only torch wheel, no pip/build tools in the runtime image, torch in a cached layer (code changes rebuild in seconds) |
+| Downloads | safetensors only, no duplicate weight formats; one shared HF cache volume |
+| `quick` preset / `--limit` | cheap smoke tests before paying for full runs |
+| CI | skips docs-only changes, cancels superseded runs, 30-minute cap |
+
+Rule of thumb: run `quick` on CPU first; run `standard` on a single spot GPU (a 7B model fits a 24 GB card in bf16).
+
+## Sweeps and orchestration
+
+A plan file runs many models (and presets) with one command; see `plans/example.toml`.
+```bash
+bin/testbench sweep plans/example.toml --fetch         # download everything first (optional)
+bin/testbench sweep plans/example.toml                 # run; failures of one model don't stop the rest
+bin/testbench sweep plans/example.toml --shard 0/2     # split across machines: run 1/2 on another one
+```
+Kubernetes: `k8s/sweep-job.yaml` is an indexed Job, one shard per pod, with preemption-tolerant retries,
+a 48 h cost cap, automatic cleanup and a hardened pod (non-root, read-only root filesystem, no capabilities,
+seccomp, no service-account token). Storage: `k8s/storage.yaml` (HF cache + results/request cache).
 
 ## Presets and tasks
 
@@ -71,6 +102,9 @@ The mirror is plain JSONL (`<dataset>/<config>/<split>.jsonl`).
    `no-new-privileges`, PID limit. Fetch first (`bin/testbench fetch org/model --preset code`), since the run is offline.
 3. On Kubernetes, apply `k8s/code-sandbox-netpol.yaml` and label the pod `testbench-sandbox: "true"`.
 
+The HF token is never passed into code-benchmark containers. Programs run in their own process group, which
+is killed as a whole on timeout, so forked children can't outlive the check.
+
 Layer 1 alone is not a security boundary; don't run `--allow-code` natively on a machine you care about.
 
 ## Custom tasks
@@ -103,10 +137,23 @@ bin/testbench eval suites/mock-selftest.toml mock                   # wiring tes
 - CPU is fine for models up to ~1-3B with `quick`; `standard` on a 7B model wants a GPU (hours on CPU).
 - Images: CPU image for amd64 and arm64 (Raspberry Pi 5, Graviton); CUDA image for amd64.
 
+## Security and vulnerabilities
+
+- Weights load from **safetensors only**; legacy pickle (`.bin`) weights can execute code when loaded and need
+  `--allow-pickle`. Hub model code is never executed unless `--trust-remote-code`.
+- Base image pinned by digest (`make bump-base` to update), Debian security updates applied at build time,
+  no pip/setuptools/ensurepip in the runtime image, non-root user.
+- All Python dependencies pinned in `constraints.txt` (`make lock` re-resolves).
+- `make audit` / CI (every build + weekly) checks every installed Python package against the PyPI vulnerability
+  data and every Debian package against the Debian security tracker, using `scripts/audit.py` (stdlib only,
+  no third-party scanner). It fails on any known issue that has a fix; unfixed Debian issues are listed with `-v`.
+
 ## Development
 
 ```bash
 make test-core        # stdlib only, seconds
 make test             # + end-to-end with a tiny random model, fully offline (needs scripts/install.sh)
 make test-container   # all tests inside the image with networking disabled
+make audit            # CVE audit of the runtime image
+make lock             # re-resolve and pin dependencies
 ```

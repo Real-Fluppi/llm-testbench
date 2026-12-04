@@ -9,15 +9,15 @@ PY="${PYTHON:-python3}"
 . .venv/bin/activate
 python -m pip install -q --upgrade pip
 case "$(uname -s)" in
-  Darwin) python -m pip install torch ;;                                    # includes MPS support
+  Darwin) python -m pip install -c constraints.txt torch ;;                                    # includes MPS support
   Linux)  if command -v nvidia-smi >/dev/null && nvidia-smi -L >/dev/null 2>&1; then
-            python -m pip install torch                                     # CUDA build from PyPI
+            python -m pip install -c constraints.txt torch                  # CUDA build from PyPI
           else
-            python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+            python -m pip install -c constraints.txt --index-url https://download.pytorch.org/whl/cpu torch
           fi ;;
-  *) python -m pip install torch ;;
+  *) python -m pip install -c constraints.txt torch ;;
 esac
-python -m pip install -q -e ".[hf,peft]"
+python -m pip install -q -c constraints.txt -e ".[hf,peft]"
 testbench doctor
 echo
 echo "installed. use: bin/testbench bench <hf-model-id>   (or: . .venv/bin/activate && testbench ...)"

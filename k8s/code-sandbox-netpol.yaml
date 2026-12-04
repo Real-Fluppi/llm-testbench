@@ -1,5 +1,6 @@
-# For code benchmarks (--allow-code): deny all egress from pods labelled testbench-sandbox=true.
-# Pre-fill the cache with a `fetch` job first, then run the bench with HF_HUB_OFFLINE=1.
+# For code benchmarks (--allow-code): deny all egress from pods labelled testbench-sandbox=true,
+# so model-written programs cannot reach the network. Pre-fill the cache with `sweep --fetch` first
+# and set HF_HUB_OFFLINE=1 / HF_DATASETS_OFFLINE=1 on the sandboxed Job; don't mount the hf-token secret.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: testbench-sandbox-deny-egress}
