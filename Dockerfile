@@ -15,13 +15,16 @@ RUN python -m venv --without-pip /opt/venv
 WORKDIR /src
 COPY pyproject.toml constraints.txt ./
 # heavy dependencies in their own layer: code changes don't reinstall torch.
+# Only the torch wheel comes from the PyTorch index (--no-deps); everything else resolves from PyPI alone,
+# so no package name can be satisfied from the wrong index (no dependency confusion).
 # constraints.txt pins the whole tree to audited versions (refresh with `make lock`).
 RUN --mount=type=secret,id=ca,required=false \
     if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
     pip install --upgrade pip \
- && pip --python /opt/venv/bin/python install -c constraints.txt --index-url "$TORCH_INDEX" torch \
+ && TORCH=$(grep '^torch==' constraints.txt || echo torch) \
+ && pip --python /opt/venv/bin/python install --no-deps --index-url "$TORCH_INDEX" "$TORCH" \
  && python -c "import tomllib; e = tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']; print('\\n'.join(e['hf'] + e['peft'] + e['multigpu']))" \
-    | xargs -d '\n' pip --python /opt/venv/bin/python install -c constraints.txt
+    | xargs -d '\n' pip --python /opt/venv/bin/python install -c constraints.txt "$TORCH"
 COPY src ./src
 RUN --mount=type=secret,id=ca,required=false \
     if [ -f /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi; \
